@@ -145,10 +145,7 @@ export const fetchSanctionedRequests = async (startDate, endDate, CUG, availedRe
             SntDisconnectionAvailedTimeTo: true,
             TrdDisconnectionAvailedTimeFrom: true,
             TrdDisconnectionAvailedTimeTo: true,
-            AppliedTimeFrom: true,
-            AppliedTimeTo: true,
             isGranted: true,
-            isApplied: true,
             sntDisconnectionRequirements: true,
             powerBlockRequirements: true,
             availedBy: {
@@ -291,14 +288,13 @@ export const fetchSanctionedRequests = async (startDate, endDate, CUG, availedRe
             sntDisconnectionAvailedTimeFrom: request.SntDisconnectionAvailedTimeFrom,
             sntDisconnectionAvailedTimeTo: request.SntDisconnectionAvailedTimeTo,
             trdDisconnectionAvailedTimeFrom: request.TrdDisconnectionAvailedTimeFrom,
-            appliedTimeFrom: request.AppliedTimeFrom,
-            appliedTimeTo: request.AppliedTimeTo,
             trdDisconnectionAvailedTimeTo: request.TrdDisconnectionAvailedTimeTo,
             sntDisconnectionRequirements: request.sntDisconnectionRequirements,
             powerBlockRequirements: request.powerBlockRequirements,
             isGranted: request.isGranted,
-            isApplied: request.isApplied,
             userId: request.userId,
+            sntDisconnectionAssignTo: request.sntDisconnectionAssignTo,
+            powerBlockDisconnectionAssignTo: request.powerBlockDisconnectionAssignTo,
             upDrDownOrSL: upOrDownOrSLValues.length > 0 ? upOrDownOrSLValues.join(", ") : undefined,
             roadNumber: roadNumberValues.length > 0 ? roadNumberValues.join(", ") : undefined,
             sntDisconnectionAssignTo: request.sntDisconnectionAssignTo,
@@ -391,6 +387,10 @@ export const updateSanctionedRequestAvailed = async (id, availed, additionalData
     if (additionalData.overAllStatus) {
         updateData.overAllStatus = additionalData.overAllStatus;
     }
+    // Add stationID if it exists
+    if (additionalData.stationID) {
+        updateData.stationID = additionalData.stationID;
+    }
 
     // Add SNT disconnection availed times if they exist
     if (additionalData.sntDisconnectionAvailedTimeFrom) {
@@ -405,12 +405,6 @@ export const updateSanctionedRequestAvailed = async (id, availed, additionalData
         );
     }
 
-    if (additionalData.appliedTimeFrom) {
-        updateData.AppliedTimeFrom = new Date(additionalData.appliedTimeFrom);
-    }
-    if (additionalData.appliedTimeTo) {
-        updateData.AppliedTimeTo = new Date(additionalData.appliedTimeTo);
-    }
     // Add TRD disconnection availed times if they exist
     if (additionalData.trdDisconnectionAvailedTimeFrom) {
         updateData.TrdDisconnectionAvailedTimeFrom = new Date(
@@ -428,10 +422,6 @@ export const updateSanctionedRequestAvailed = async (id, availed, additionalData
         updateData.isGranted = additionalData.isGranted;
     }
 
-    if (additionalData.isGranted === true) {
-        updateData.isApplied = additionalData.isApplied;
-    }
-
     const updatedRequest = await prisma.request.update({
         where: { divisionId: id },
         data: updateData,
@@ -444,15 +434,13 @@ export const updateSanctionedRequestAvailed = async (id, availed, additionalData
             grantedFromTime: true,
             grantedToTime: true,
             overAllStatus: true,
+            stationID: true,
             availedById: true,
             SntDisconnectionAvailedTimeFrom: true,
             SntDisconnectionAvailedTimeTo: true,
             TrdDisconnectionAvailedTimeFrom: true,
-            AppliedTimeFrom: true,
-            AppliedTimeTo: true,
             TrdDisconnectionAvailedTimeTo: true,
             isGranted: true,
-            isApplied: true,
             availedBy: {
                 select: {
                     id: true,

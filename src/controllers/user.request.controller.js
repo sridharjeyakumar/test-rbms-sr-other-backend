@@ -469,7 +469,6 @@ export const updateOtherRequest = async (req, res) => {
             mobileView,
             location,
             acceptRemarks,
-            userId,
         );
         return successResponse(res, 200, "Request updated successfully", request);
     } catch (error) {

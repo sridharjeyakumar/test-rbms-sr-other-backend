@@ -20,6 +20,8 @@ export const patchSanctionedRequestSchema = z.object({
     grantedFromTime: z.string().optional(),
     grantedToTime: z.string().optional(),
     overAllStatus: z.string().optional(),
+    // Station ID field
+    stationID: z.string().optional(),
     // Phone number (CUG) of the person who availed the block
     availedCug: z.string().optional(),
     // SNT disconnection availed times
@@ -30,9 +32,6 @@ export const patchSanctionedRequestSchema = z.object({
     trdDisconnectionAvailedTimeTo: z.string().optional(),
     // Is granted flag
     isGranted: z.boolean().optional(),
-    isApplied: z.boolean().optional(),
-    AppliedTimeFrom: z.string().optional(),
-    AppliedTimeTo: z.string().optional(),
 });
 
 export const updateTrainArrivalSchema = z.object({

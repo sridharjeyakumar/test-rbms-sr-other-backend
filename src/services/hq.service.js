@@ -1025,30 +1025,16 @@ export const generateHqReport = async (
             totalGranted > 0 ? parseFloat(((totalAvailed / totalGranted) * 100).toFixed(2)) : 0;
 
         // Count the number of blocks by status
-        const demandsCount = requests.length;
+        const demandsCount = requests.length; // All requests are demands
         const approvedCount = requests.filter((req) => req.isSanctioned === true).length;
         const availedCount = requests.filter(
             (req) => req.AvailedTimeFrom && req.AvailedTimeTo,
-        ).length;
-        const grantedCount = requests.filter((req) => req.isGranted === true).length;
-        const appliedCount = requests.filter((req) => req.isApplied === true).length;
-        const notGranted = requests.filter(
-            (req) => req.isGranted === false && req.isApplied === true,
-        ).length;
-        const notAvailed = requests.filter(
-            (req) =>
-                (req.isSanctioned && !req.AvailedTimeFrom && !req.AvailedTimeTo) ||
-                (req.isApplied === null && req.isGranted === true) ||
-                req.isApplied === false ||
-                (req.userResponse !== "ACCEPTED" &&
-                    req.useAcceptanceForSanction === false &&
-                    req.isSanctioned === true),
         ).length;
 
         return {
             Department: section,
             TotalRequests: requests.length,
-            MissionBlocks: requests.MissionBlock,
+            MissionBlocks: requests.MissionBlocks,
             Demanded: totalDemanded,
             Approved: totalSanctioned,
             Granted: totalGranted,
@@ -1056,13 +1042,10 @@ export const generateHqReport = async (
             Applied: totalApplied,
             PercentGranted: percentGranted,
             PercentAvailed: percentAvailed,
+            // Adding block counts
             DemandsCount: demandsCount,
             ApprovedCount: approvedCount,
             AvailedCount: availedCount,
-            GrantedCount: grantedCount,
-            AppliedCount: appliedCount,
-            NotGrantedCount: notGranted,
-            NotAvailedCount: notAvailed,
         };
     });
 
@@ -1150,19 +1133,10 @@ export const generateHqReport = async (
             totalGranted > 0 ? parseFloat(((totalAvailed / totalGranted) * 100).toFixed(2)) : 0;
 
         // Count the number of blocks by status
-        const demandsCount = filteredRequests.length;
+        const demandsCount = filteredRequests.length; // All requests are demands
         const approvedCount = filteredRequests.filter((req) => req.isSanctioned === true).length;
         const availedCount = filteredRequests.filter(
             (req) => req.AvailedTimeFrom && req.AvailedTimeTo,
-        ).length;
-        const grantedCount = filteredRequests.filter((req) => req.isGranted === true).length;
-        const appliedCount = filteredRequests.filter((req) => req.isApplied === true).length;
-        const notGranted = filteredRequests.filter((req) => req.isGranted === false).length;
-        const notAvailed = filteredRequests.filter(
-            (req) =>
-                !req.AvailedTimeFrom &&
-                !req.AvailedTimeTo &&
-                (req.isApplied === null || req.isApplied === false),
         ).length;
 
         pastBlockSummary.push({
@@ -1176,18 +1150,61 @@ export const generateHqReport = async (
             Applied: totalApplied,
             PercentGranted: percentGranted,
             PercentAvailed: percentAvailed,
+            // Adding block counts
             DemandsCount: demandsCount,
             ApprovedCount: approvedCount,
             AvailedCount: availedCount,
-            GrantedCount: grantedCount,
-            AppliedCount: appliedCount,
-            NotGrantedCount: notGranted,
-            NotAvailedCount: notAvailed,
         });
     }
 
-    // 📋 Detailed report data
-    const detailedData = filteredRequests.map((req) => {
+    // 📋 Detailed report - update the query to include required fields
+    const whereClauseNew = {
+        AND: [...filters],
+    };
+
+    if (
+        majorSections &&
+        majorSections.length > 0 &&
+        !(majorSections.length === 1 && majorSections[0] === "All")
+    ) {
+        whereClauseNew.AND.push({
+            selectedSection: {
+                in: majorSections,
+            },
+        });
+    }
+
+    const requestDetailsForReport = await prisma.request.findMany({
+        where: whereClauseNew,
+        orderBy: {
+            date: "asc",
+        },
+        select: {
+            id: true,
+            date: true,
+            selectedSection: true,
+            divisionId: true,
+            missionBlock: true,
+            selectedDepartment: true,
+            demandTimeFrom: true,
+            demandTimeTo: true,
+            corridorType: true,
+            stationID: true,
+            status: true,
+            sanctionedTimeFrom: true,
+            sanctionedTimeTo: true,
+            AvailedTimeFrom: true,
+            AvailedTimeTo: true,
+            isSanctioned: true,
+            grantedFromTime: true,
+            grantedToTime: true,
+            overAllStatus: true,
+            activity: true, // Include activity for detailed report
+            selectedDepo: true,
+        },
+    });
+
+    const detailedData = requestDetailsForReport.map((req) => {
         let durationInHours =
             (new Date(req.demandTimeTo) - new Date(req.demandTimeFrom)) / (1000 * 60 * 60);
         durationInHours = durationInHours < 0 ? durationInHours + 24 : durationInHours;
@@ -1200,14 +1217,10 @@ export const generateHqReport = async (
             DivisionId: req.divisionId,
             Duration: durationInHours.toFixed(2),
             stationId: req.stationID,
-            isApplied: req.isApplied,
-            isGranted: req.isGranted,
-            isSanctioned: req.isSanctioned,
             Type: req.corridorType,
             Status: req.status,
             overAllStatus: req.overAllStatus,
-            Activity: req.activity,
-            workType: req.workType,
+            Activity: req.activity, // Include activity for detailed report
             DemandedTimeFrom: req.demandTimeFrom,
             DemandedTimeTo: req.demandTimeTo,
             SanctionedTimeFrom: req.sanctionedTimeFrom,
@@ -1215,18 +1228,6 @@ export const generateHqReport = async (
             AvailedTimeFrom: req.AvailedTimeFrom,
             AvailedTimeTo: req.AvailedTimeTo,
             selectedDepo: req.selectedDepo,
-            enggDisconnectionsRequired: req.enggDisconnectionsRequired,
-            appliedTimeFrom: req.AppliedTimeFrom,
-            appliedTimeTo: req.AppliedTimeTo,
-            powerBlockRequired: req.powerBlockRequired,
-            sntDisconnectionRequired: req.sntDisconnectionRequired,
-            selectedDepartment: req.selectedDepartment,
-            userId: req.user?.id,
-            userName: req.user?.name,
-            userEmail: req.user?.email,
-            userRole: req.user?.role,
-            userResponse: req.userResponse,
-            userAcceptanceForSanction: req.userAcceptanceForSanction,
         };
     });
 
