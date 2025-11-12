@@ -297,6 +297,8 @@ export const fetchSanctionedRequests = async (startDate, endDate, CUG, availedRe
             powerBlockDisconnectionAssignTo: request.powerBlockDisconnectionAssignTo,
             upDrDownOrSL: upOrDownOrSLValues.length > 0 ? upOrDownOrSLValues.join(", ") : undefined,
             roadNumber: roadNumberValues.length > 0 ? roadNumberValues.join(", ") : undefined,
+            sntDisconnectionAssignTo: request.sntDisconnectionAssignTo,
+            powerBlockDisconnectionAssignTo: request.powerBlockDisconnectionAssignTo,
             otherLinesAffected:
                 otherLinesValues.length > 0 ? otherLinesValues.join(", ") : undefined,
             // Add noOfTrackMachines field if available
@@ -361,19 +363,16 @@ export const updateSanctionedRequestAvailed = async (id, availed, additionalData
 
     // Handle availed=true case
     if (availed === true) {
-        updateData.AvailedTimeFrom = additionalData.availedTimeFrom
-            ? new Date(additionalData.availedTimeFrom)
-            : null;
-        updateData.AvailedTimeTo = additionalData.availedTimeTo
-            ? new Date(additionalData.availedTimeTo)
-            : null;
-        updateData.availedRemarks = null; // Clear remarks if availed is true
+        if (additionalData.availedTimeFrom) {
+            updateData.AvailedTimeFrom = new Date(additionalData.availedTimeFrom);
+        }
+        if (additionalData.availedTimeTo) {
+            updateData.AvailedTimeTo = new Date(additionalData.availedTimeTo);
+        }
     }
     // Handle availed=false case
     else {
         updateData.availedRemarks = additionalData.availedRemarks || null;
-        updateData.AvailedTimeFrom = null; // Clear times if availed is false
-        updateData.AvailedTimeTo = null;
     }
 
     // Add granted time fields if they exist
@@ -384,6 +383,7 @@ export const updateSanctionedRequestAvailed = async (id, availed, additionalData
     if (additionalData.grantedToTime) {
         updateData.grantedToTime = new Date(additionalData.grantedToTime);
     }
+
     if (additionalData.overAllStatus) {
         updateData.overAllStatus = additionalData.overAllStatus;
     }

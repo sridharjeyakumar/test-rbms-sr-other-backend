@@ -1,4 +1,143 @@
 import prisma from "../prisma/index.js";
+import { Prisma } from "@prisma/client";
+import * as notificationService from "./notification.service.js";
+
+/**
+ * Calculate the overall status based on the request flow
+ * @param {Object} request - The request object with all relevant fields
+ * @param {string} userDepartment - Optional department for rejection context (S&T, TRD)
+ * @returns {string} - The calculated overall status
+ */
+export const calculateOverallStatus = (request, userDepartment = null) => {
+    const {
+        isSanctioned,
+        userAcceptanceForSanction,
+        managerAcceptance,
+        adminAcceptance,
+        allSntAcceptance,
+        allTrdAcceptance,
+        allEnggAcceptance,
+        sntDisconnectionRequired,
+        powerBlockRequired,
+        enggDisconnectionsRequired,
+        optimizeStatus,
+        remarkByManager,
+        disconnectionRequestRejectRemarks,
+        adminRequestStatus,
+        remark,
+    } = request;
+
+    // Final state: User has accepted the sanctioned request
+    if (isSanctioned && userAcceptanceForSanction) {
+        return "Sanctioned and Accepted";
+    }
+
+    // Request is sanctioned but waiting for user acceptance
+    if (isSanctioned && !userAcceptanceForSanction) {
+        return "Sanctioned";
+    }
+    // Check for rejection scenarios
+    if (remarkByManager && managerAcceptance === false) {
+        return "return to applicant by Dept controller.";
+    }
+
+    if (remarkByManager && adminAcceptance === false && adminRequestStatus === "REJECTED") {
+        return "return to applicant by optg";
+    }
+
+    if (disconnectionRequestRejectRemarks && disconnectionRequestRejectRemarks.trim() !== "") {
+        // Determine which department rejected based on userDepartment context
+        if (userDepartment === "S&T") {
+            return "return to applicant by S&T disconnection";
+        } else if (userDepartment === "TRD") {
+            return "return to applicant by TRD disconnection";
+        } else if (userDepartment === "ENGG") {
+            return "return to applicant by ENGG disconnection";
+        }
+        return "return to applicant by disconnection";
+    }
+
+    // If manager hasn't accepted yet, show all pending approvals
+    if (!managerAcceptance) {
+        const statusParts = ["Dept Controller"];
+
+        if (sntDisconnectionRequired && allSntAcceptance !== "ACCEPTED") {
+            statusParts.push("S&T");
+        }
+
+        if (enggDisconnectionsRequired && allEnggAcceptance !== "ACCEPTED") {
+            statusParts.push("ENGG");
+        }
+        if (powerBlockRequired && allTrdAcceptance !== "ACCEPTED") {
+            statusParts.push("TRD");
+        }
+
+        return `with ${statusParts.join(" and ")}`;
+    }
+
+    // Manager has accepted, check if admin has accepted
+    if (
+        managerAcceptance &&
+        adminAcceptance === false &&
+        ((sntDisconnectionRequired === false && remarkByManager?.trim()) ||
+            (sntDisconnectionRequired && allSntAcceptance === "ACCEPTED")) &&
+        adminRequestStatus !== "REJECTED" &&
+        adminRequestStatus !== "APPROVED"
+    ) {
+        return "with optg";
+    }
+
+    if (
+        managerAcceptance &&
+        adminAcceptance === false &&
+        ((enggDisconnectionsRequired === false && remarkByManager?.trim()) ||
+            (enggDisconnectionsRequired && allEnggAcceptance === "ACCEPTED")) &&
+        adminRequestStatus !== "REJECTED" &&
+        adminRequestStatus !== "APPROVED"
+    ) {
+        return "with optg";
+    }
+
+    if (
+        managerAcceptance &&
+        adminAcceptance === false &&
+        ((powerBlockRequired === false && remarkByManager?.trim()) ||
+            (powerBlockRequired && allTrdAcceptance === "ACCEPTED")) &&
+        adminRequestStatus !== "REJECTED" &&
+        adminRequestStatus !== "APPROVED"
+    ) {
+        return "with optg";
+    }
+
+    // Manager has accepted, now check what disconnections are still pending
+    if (managerAcceptance) {
+        const pendingDepartments = [];
+
+        if (sntDisconnectionRequired && allSntAcceptance !== "ACCEPTED") {
+            pendingDepartments.push("S&T");
+        }
+        if (enggDisconnectionsRequired && allEnggAcceptance !== "ACCEPTED") {
+            pendingDepartments.push("ENGG");
+        }
+
+        if (powerBlockRequired && allTrdAcceptance !== "ACCEPTED") {
+            pendingDepartments.push("TRD");
+        }
+
+        // If there are still pending disconnections
+        if (pendingDepartments.length > 0) {
+            return `with ${pendingDepartments.join(" and ")} disconnection.`;
+        }
+
+        // All disconnections are accepted or not required, ready for optimization
+        if (!isSanctioned && !optimizeStatus) {
+            return "with optg.";
+        }
+    }
+
+    // Default fallback
+    return "PENDING";
+};
 
 // export const createRequest = async (data, userId,location) => {
 //     // Create a list of allowed fields from the Prisma schema
@@ -355,6 +494,7 @@ export const editRequest = async (
     optimizeTimeTo,
     date,
     mobileView,
+    sanctionedRemark,
 ) => {
     const updatedRequest = await prisma.request.update({
         where: { id: requestId },
@@ -413,13 +553,29 @@ export const updateSanctionStatus = async (requests) => {
         // 2. Create update operations with conditionally set overAllStatus
         const updates = requests.map((request) => {
             const isOptimized = optimizeStatusMap.get(request.id);
+
+            // Calculate new overall status for sanctioned requests
+            const overAllStatus = calculateOverallStatus({
+                isSanctioned: true,
+                userAcceptanceForSanction: false, // Not yet accepted by user
+                managerAcceptance: true, // Must be true to reach sanctioning
+                adminAcceptance: true, // Must be true to reach sanctioning
+                allSntAcceptance: "ACCEPTED", // Must be accepted to reach sanctioning
+                allTrdAcceptance: "ACCEPTED", // Must be accepted to reach sanctioning
+                sntDisconnectionRequired: false, // Not relevant at this stage
+                powerBlockRequired: false, // Not relevant at this stage
+                optimizeStatus: isOptimized,
+                remarkByManager: null,
+                disconnectionRequestRejectRemarks: null,
+            });
+
             return prisma.request.update({
                 where: { id: request.id },
                 data: {
                     isSanctioned: true,
                     sanctionedTimeFrom: request.optimizeTimeFrom,
                     sanctionedTimeTo: request.optimizeTimeTo,
-                    ...(isOptimized && { overAllStatus: "Sanctioned" }),
+                    ...(isOptimized && { overAllStatus }),
                     sanctionedRemarks: request.sanctionedRemark || null,
                 },
             });
@@ -432,7 +588,25 @@ export const updateSanctionStatus = async (requests) => {
         throw new Error("Failed to update records in database");
     }
 };
+// services/requestService.js
+export const updateDraftStatus = async (requests) => {
+    try {
+        const updates = requests.map((request) => {
+            return prisma.request.update({
+                where: { id: request.id },
+                data: {
+                    Draft: true,
+                    sanctionedRemarks: request.sanctionedRemark || null,
+                },
+            });
+        });
 
+        return await prisma.$transaction(updates);
+    } catch (error) {
+        console.error("Database error in updateDraftStatus:", error);
+        throw new Error("Failed to update draft status in database");
+    }
+};
 export const deleteOptimizeDataRequest = async (requestId) => {
     try {
         return await prisma.request.delete({
@@ -447,6 +621,7 @@ export const deleteOptimizeDataRequest = async (requestId) => {
 export const getRequestById = async (id) => {
     const request = await prisma.request.findUnique({
         where: { id },
+
         include: {
             user: {
                 select: {
@@ -454,6 +629,42 @@ export const getRequestById = async (id) => {
                     name: true,
                     email: true,
                     role: true,
+                },
+            },
+            sntDisconnections: {
+                select: {
+                    id: true,
+                    depot: true,
+                    status: true,
+                    remarks: true,
+                    approvedAt: true,
+                },
+            },
+            trdDisconnections: {
+                select: {
+                    id: true,
+                    depot: true,
+                    status: true,
+                    remarks: true,
+                    approvedAt: true,
+                },
+            },
+            enggDisconnections: {
+                select: {
+                    id: true,
+                    depot: true,
+                    status: true,
+                    remarks: true,
+                    approvedAt: true,
+                },
+            },
+            rejectedBy: {
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    role: true,
+                    department: true,
                 },
             },
             //     manager: {
@@ -779,47 +990,114 @@ export const getOtherRequests = async (
     selectedDepo,
     page = 1,
     limit = 10,
-    userEmail, // Keeping this parameter in case it's used elsewhere
     startDate,
     endDate,
-    userDepartement,
+    userDepartment,
 ) => {
     const skip = (page - 1) * limit;
 
-    // Build the where clause
-    // const whereClause = {
-    //     OR: [
-    //         {
-    //             sntDisconnectionRequired: true,
-    //             sntDisconnectionAssignTo: selectedDepo,
-    //         },
-    //         {
-    //             trdActionsNeeded: true,
-    //             powerBlockDisconnectionAssignTo: selectedDepo,
-    //         },
-    //     ],
-    //     ...(startDate &&
-    //         endDate && {
-    //             date: {
-    //                 gte: new Date(startDate),
-    //                 lte: new Date(endDate),
-    //             },
-    //         }),
-    // };
     let whereClause = {};
+    let includeClause = {
+        user: {
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                department: true,
+            },
+        },
+        availedBy: {
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                department: true,
+            },
+        },
+    };
 
-    if (userDepartement === "S&T") {
+    // Query based on department and depot with backward compatibility
+    if (userDepartment === "S&T") {
         whereClause = {
-            sntDisconnectionRequired: true,
-            sntDisconnectionAssignTo: selectedDepo,
+            OR: [
+                {
+                    sntDisconnections: {
+                        some: {
+                            depot: selectedDepo,
+                        },
+                    },
+                },
+                // Backward compatibility
+                {
+                    AND: [
+                        { sntDisconnectionRequired: true },
+                        {
+                            OR: [{ sntDisconnectionAssignTo: selectedDepo }],
+                        },
+                    ],
+                },
+            ],
         };
-    } else if (userDepartement === "TRD") {
+        includeClause.sntDisconnections = {
+            where: {
+                depot: selectedDepo,
+            },
+        };
+    } else if (userDepartment === "TRD") {
         whereClause = {
-            powerBlockRequired: true,
-            powerBlockDisconnectionAssignTo: selectedDepo,
+            OR: [
+                {
+                    trdDisconnections: {
+                        some: {
+                            depot: selectedDepo,
+                        },
+                    },
+                },
+                // Backward compatibility
+                {
+                    AND: [
+                        { powerBlockRequired: true },
+                        {
+                            OR: [{ powerBlockDisconnectionAssignTo: selectedDepo }],
+                        },
+                    ],
+                },
+            ],
+        };
+        includeClause.trdDisconnections = {
+            where: {
+                depot: selectedDepo,
+            },
+        };
+    } else if (userDepartment === "ENGG") {
+        whereClause = {
+            OR: [
+                {
+                    enggDisconnections: {
+                        some: {
+                            depot: selectedDepo,
+                        },
+                    },
+                },
+                // Backward compatibility
+                {
+                    AND: [
+                        { enggDisconnectionsRequired: true },
+                        {
+                            OR: [{ engDisconnectionAssignTo: selectedDepo }],
+                        },
+                    ],
+                },
+            ],
+        };
+        includeClause.enggDisconnections = {
+            where: {
+                depot: selectedDepo,
+            },
         };
     }
-
     // Date filter
     if (startDate && endDate) {
         whereClause.date = {
@@ -884,7 +1162,7 @@ export const getOtherRequests = async (
 //     id,
 //     acceptance,
 //     disconnectionRequestRejectRemarks,
-//     userDepartement,
+//     userDepartment,
 //     mobileView,
 // ) => {
 //     console.log(acceptance ? "ACCEPTED" : "REJECTED");
@@ -898,10 +1176,10 @@ export const getOtherRequests = async (
 
 //     // Additional updates for mobile view when acceptance is true
 //     if (mobileView === "mobileView") {
-//         if (userDepartement === "S&T") {
+//         if (userDepartment === "S&T") {
 //             updateData.sigActionsNeeded = acceptance;
 //             updateData.sigResponse = !acceptance ? disconnectionRequestRejectRemarks : "";
-//         } else if (userDepartement === "TRD") {
+//         } else if (userDepartment === "TRD") {
 //             updateData.trdActionsNeeded = acceptance;
 //             updateData.oheResponse = !acceptance ? disconnectionRequestRejectRemarks : "";
 //         }
@@ -917,7 +1195,8 @@ export const updateOtherRequest = async (
     id,
     acceptance,
     disconnectionRequestRejectRemarks,
-    userDepartement,
+    userDepartment,
+    depot,
     mobileView,
     location,
     acceptRemarks,
@@ -1104,15 +1383,14 @@ export const getManagerUsersRequests = async (
     startDate,
     endDate,
     status,
+    departement,
 ) => {
     try {
-        // Validate inputs
         if (page < 1) throw new Error("Page must be at least 1");
         if (limit < 1) throw new Error("Limit must be at least 1");
 
         const skip = (page - 1) * limit;
 
-        // Helper to fetch user IDs with a single query
         const getUserIds = async ({
             managerId: managerIdCondition,
             role: targetRole,
@@ -1133,7 +1411,7 @@ export const getManagerUsersRequests = async (
             return users.map((user) => user.id);
         };
 
-        // 1. Build the list of USER-IDs under this manager hierarchy
+        // ------------------- HIERARCHY LOGIC (UNCHANGED) -------------------
         let userIds = [];
 
         switch (role) {
@@ -1170,37 +1448,37 @@ export const getManagerUsersRequests = async (
                 throw new Error(`Role ${role} is not supported for this endpoint`);
         }
 
-        // Early return if no users found
+        // If no users found under hierarchy
         if (userIds.length === 0) {
             return {
                 requests: [],
                 total: 0,
                 page,
                 totalPages: 0,
+                specialDeptRequests: [],
             };
         }
 
-        // 2. Build the where clause for requests
-        const where = { userId: { in: userIds } };
+        // ------------------- DATE & STATUS FILTERS -------------------
+        const dateFilter =
+            startDate || endDate
+                ? {
+                      date: {
+                          ...(startDate && { gte: new Date(startDate) }),
+                          ...(endDate && { lte: new Date(endDate) }),
+                      },
+                  }
+                : {};
 
-        // Date filtering
-        if (startDate && endDate) {
-            where.date = {
-                gte: new Date(startDate),
-                lte: new Date(endDate),
-            };
-        } else if (startDate) {
-            where.date = { gte: new Date(startDate) };
-        } else if (endDate) {
-            where.date = { lte: new Date(endDate) };
-        }
+        const statusFilter = status && status !== "ALL" ? { status } : {};
 
-        // Status filtering
-        if (status && status !== "ALL") {
-            where.status = status;
-        }
+        // ------------------- HIERARCHY BASED REQUESTS -------------------
+        const where = {
+            userId: { in: userIds },
+            ...dateFilter,
+            ...statusFilter,
+        };
 
-        // 3. Query requests with pagination
         const [requests, total] = await Promise.all([
             prisma.request.findMany({
                 where,
@@ -1223,17 +1501,57 @@ export const getManagerUsersRequests = async (
             prisma.request.count({ where }),
         ]);
 
+        // ------------------- SPECIAL DEPT REQUESTS (IGNORES HIERARCHY) -------------------
+        let specialDeptRequests = [];
+
+        if (departement) {
+            let deptCondition = {};
+
+            if (departement === "ENGG") {
+                deptCondition = { enggDisconnectionsRequired: true };
+            } else if (departement === "S&T") {
+                deptCondition = { sntDisconnectionRequired: true };
+            } else if (departement === "TRD") {
+                deptCondition = { powerBlockRequired: true };
+            }
+
+            specialDeptRequests = await prisma.request.findMany({
+                where: {
+                    ...deptCondition,
+                    ...dateFilter,
+                    ...statusFilter,
+                },
+                include: {
+                    user: {
+                        select: {
+                            id: true,
+                            name: true,
+                            email: true,
+                            role: true,
+                            depot: true,
+                            department: true,
+                        },
+                    },
+                },
+                orderBy: { createdAt: "desc" },
+                skip,
+                take: limit,
+            });
+        }
+
         return {
-            requests,
+            requests, // hierarchy
             total,
             page,
             totalPages: Math.ceil(total / limit),
+            specialDeptRequests, // ✅ department-based flagged requests
         };
     } catch (error) {
         console.error("Error in getManagerUsersRequests:", error);
         throw error;
     }
 };
+
 // export const getManagerUsersRequests = async (managerId, role, page = 1, limit = 10) => {
 //     const skip = (page - 1) * limit;
 
@@ -1662,8 +1980,6 @@ export const acceptRequestByManager = async (
                 corridorType: true,
                 remarkByManager: true,
                 sigActionsNeeded: true,
-                sigResponse: true,
-                oheResponse: true,
                 trdActionsNeeded: true,
                 DisconnAcceptance: true,
                 status: true,
@@ -1671,6 +1987,23 @@ export const acceptRequestByManager = async (
                 powerBlockRequired: true,
                 isSanctioned: true,
                 optimizeStatus: true,
+                sntDisconnections: {
+                    select: {
+                        id: true,
+                        depot: true,
+                        status: true,
+                    },
+                },
+                trdDisconnections: {
+                    select: {
+                        id: true,
+                        depot: true,
+                        status: true,
+                    },
+                },
+                allSntAcceptance: true,
+                allTrdAcceptance: true,
+                adminRequestStatus: true,
             },
         });
 
@@ -1701,138 +2034,24 @@ export const acceptRequestByManager = async (
 
         const adminId = managerRecord.adminId;
 
-        // 2. Compute overAllStatus based on conditions
-        let overAllStatus = undefined;
+        // Calculate overall status using the common function
+        const overAllStatus = calculateOverallStatus({
+            isSanctioned: request.isSanctioned,
+            userAcceptanceForSanction: request.userAcceptanceForSanction,
+            managerAcceptance: isAccept,
+            adminAcceptance: request.adminAcceptance,
+            allSntAcceptance: request.allSntAcceptance,
+            allTrdAcceptance: request.allTrdAcceptance,
+            sntDisconnectionRequired: request.sntDisconnectionRequired,
+            enggDisconnectionsRequired: request.enggDisconnectionsRequired,
+            powerBlockRequired: request.powerBlockRequired,
+            optimizeStatus: request.optimizeStatus,
+            remarkByManager: isAccept ? null : remark,
+            disconnectionRequestRejectRemarks: null,
+            adminRequestStatus: request.adminRequestStatus,
+        });
 
-        if (isAccept === false && remark) {
-            overAllStatus = "return to applicant by Dept controller.";
-        } else if (
-            isAccept === true &&
-            request.sigActionsNeeded === false &&
-            request.sigResponse === "" &&
-            request.oheResponse === "" &&
-            request.trdActionsNeeded === false &&
-            request.DisconnAcceptance !== "ACCEPTED" &&
-            request.sntDisconnectionRequired === true &&
-            request.powerBlockRequired === true
-        ) {
-            overAllStatus = "with s&t dsiconnection and with trd disconnection.";
-        } else if (
-            isAccept === true &&
-            request.sigActionsNeeded === false &&
-            request.sigResponse === "" &&
-            request.sntDisconnectionRequired === true &&
-            request.powerBlockRequired === false
-        ) {
-            overAllStatus = "with s&t for disconnection.";
-        } else if (
-            isAccept === true &&
-            request.sigActionsNeeded === false &&
-            request.sigResponse === "" &&
-            request.sntDisconnectionRequired === true &&
-            request.powerBlockRequired === true &&
-            request.trdActionsNeeded === true
-        ) {
-            overAllStatus = "with s&t for disconnection.";
-        } else if (
-            isAccept === true &&
-            request.oheResponse === "" &&
-            request.trdActionsNeeded === false &&
-            request.powerBlockRequired === true &&
-            request.sntDisconnectionRequired === true &&
-            request.sigActionsNeeded === true
-        ) {
-            overAllStatus = "with trd for disconnection.";
-        } else if (
-            isAccept === true &&
-            request.oheResponse === "" &&
-            request.trdActionsNeeded === false &&
-            request.powerBlockRequired === true &&
-            request.sntDisconnectionRequired === false
-        ) {
-            overAllStatus = "with trd for disconnection.";
-        } else if (
-            isAccept === true &&
-            request.sigActionsNeeded === true &&
-            request.isSanctioned === false &&
-            request.optimizeStatus === false &&
-            request.powerBlockRequired === false
-        ) {
-            overAllStatus = "with optg.";
-        } else if (
-            isAccept === true &&
-            request.sigActionsNeeded === false &&
-            request.isSanctioned === false &&
-            request.optimizeStatus === false &&
-            request.powerBlockRequired === false
-        ) {
-            overAllStatus = "with optg.";
-        } else if (
-            isAccept === true &&
-            request.trdActionsNeeded === true &&
-            request.isSanctioned === false &&
-            request.optimizeStatus === false &&
-            request.sntDisconnectionRequired === false
-        ) {
-            overAllStatus = "with optg.";
-        } else if (
-            isAccept === true &&
-            request.trdActionsNeeded === true &&
-            request.sigActionsNeeded === true &&
-            request.isSanctioned === false &&
-            request.optimizeStatus === false
-        ) {
-            overAllStatus = "with optg.";
-        } else if (
-            isAccept === true &&
-            request.oheResponse !== "" &&
-            request.trdActionsNeeded === false &&
-            request.powerBlockRequired === true
-        ) {
-            overAllStatus = "return to applicant by trd.";
-        } else if (
-            isAccept === false &&
-            request.oheResponse !== "" &&
-            request.remarkByManager === "" &&
-            request.trdActionsNeeded === false &&
-            request.powerBlockRequired === true
-        ) {
-            overAllStatus = "return to applicant by trd.";
-        } else if (
-            isAccept === false &&
-            request.sigActionsNeeded === false &&
-            request.remarkByManager === "" &&
-            request.sigResponse !== "" &&
-            request.oheResponse !== "" &&
-            request.trdActionsNeeded === false
-        ) {
-            overAllStatus = "return to applicant by s&t and trd.";
-        } else if (
-            isAccept === true &&
-            request.sigActionsNeeded === false &&
-            request.sigResponse !== "" &&
-            request.sntDisconnectionRequired === true
-        ) {
-            overAllStatus = "return to applicant by s&t.";
-        } else if (
-            isAccept === false &&
-            request.sigActionsNeeded === false &&
-            request.remarkByManager === "" &&
-            request.sigResponse !== "" &&
-            request.sntDisconnectionRequired === true
-        ) {
-            overAllStatus = "return to applicant by s&t.";
-        } else if (
-            isAccept === false &&
-            request.sigActionsNeeded === false &&
-            request.remarkByManager !== "" &&
-            request.sigResponse !== "" &&
-            request.sntDisconnectionRequired === true
-        ) {
-            overAllStatus = "return to applicant by dept controller.";
-        }
-
-        // 3. Build update payload
+        // 4. Build update payload
         const data = {
             managerAcceptance: isAccept,
             managerAcceptanceId: managerId,
@@ -1848,11 +2067,25 @@ export const acceptRequestByManager = async (
             }),
         };
 
-        // 4. Persist
+        // 5. Persist
         const updated = await prisma.request.update({
             where: { id: requestId },
             data,
         });
+        if (isAccept && request.corridorType === "Urgent Block") {
+            try {
+                // Get the complete updated request with all fields for notification
+                const completeRequest = await prisma.request.findUnique({
+                    where: { id: requestId },
+                });
+
+                await notificationService.notifyAdminsForAcceptedUrgentRequest(completeRequest);
+            } catch (notificationError) {
+                console.error("Failed to send notification to admins:", notificationError);
+                // Don't throw the error as it shouldn't affect the request update
+            }
+        }
+
         if (isAccept && request.corridorType === "Urgent Block") {
             try {
                 // Get the complete updated request with all fields for notification
@@ -1964,9 +2197,24 @@ export const acceptRequestByAdmin = async (
     adminId,
     mobileView,
     remarkByManager, // Changed parameter name to match your DB column
+    adminRequestStatus,
 ) => {
     const request = await prisma.request.findUnique({
         where: { id: requestId },
+        select: {
+            id: true,
+            isSanctioned: true,
+            userAcceptanceForSanction: true,
+            managerAcceptance: true,
+            adminAcceptance: true,
+            allSntAcceptance: true,
+            allTrdAcceptance: true,
+            sntDisconnectionRequired: true,
+            powerBlockRequired: true,
+            optimizeStatus: true,
+            remarkByManager: true,
+            disconnectionRequestRejectRemarks: true,
+        },
     });
 
     if (!request) {
@@ -2728,15 +2976,36 @@ export const getManagerRequestData = async (
 export const userRequestRemarkAccept = async (id) => {
     const request = await prisma.request.findUnique({
         where: { id },
+        select: {
+            id: true,
+            isSanctioned: true,
+            userAcceptanceForSanction: true,
+            managerAcceptance: true,
+            adminAcceptance: true,
+            allSntAcceptance: true,
+            allTrdAcceptance: true,
+            sntDisconnectionRequired: true,
+            powerBlockRequired: true,
+            optimizeStatus: true,
+            remarkByManager: true,
+            disconnectionRequestRejectRemarks: true,
+        },
     });
     if (!request) {
         throw new Error("Request not found");
     }
+
+    // Calculate overall status after user acceptance
+    const overAllStatus = calculateOverallStatus({
+        ...request,
+        userAcceptanceForSanction: true, // User is accepting
+    });
+
     return await prisma.request.update({
         where: { id },
         data: {
-            userResponse: "ACCEPTED",
             userAcceptanceForSanction: true,
+            overAllStatus,
         },
     });
 };
@@ -2744,16 +3013,40 @@ export const userRequestRemarkAccept = async (id) => {
 export const userRequestRemarkReject = async (id, remark) => {
     const request = await prisma.request.findUnique({
         where: { id },
+        select: {
+            id: true,
+            isSanctioned: true,
+            userAcceptanceForSanction: true,
+            managerAcceptance: true,
+            adminAcceptance: true,
+            allSntAcceptance: true,
+            allTrdAcceptance: true,
+            sntDisconnectionRequired: true,
+            powerBlockRequired: true,
+            optimizeStatus: true,
+            remarkByManager: true,
+            disconnectionRequestRejectRemarks: true,
+            userResponse: true,
+        },
     });
     if (!request) {
         throw new Error("Request not found");
     }
+
+    // Calculate overall status after user rejection (back to previous state)
+    const overAllStatus = calculateOverallStatus({
+        ...request,
+        userAcceptanceForSanction: false,
+        remark,
+    });
+
     return await prisma.request.update({
         where: { id },
         data: {
             userAcceptanceForSanction: false,
             // isSanctioned: false,
             userResponse: remark,
+            overAllStatus,
         },
     });
 };

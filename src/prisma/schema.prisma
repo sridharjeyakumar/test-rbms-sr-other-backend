@@ -38,6 +38,7 @@ model Request {
   id                                String     @id @default(uuid())
   divisionId                        String?    @unique
   date                              DateTime
+  freshCautions                      Json?
   selectedDepartment                String
   selectedSection                   String
   stationID                         String?
@@ -129,11 +130,18 @@ model Request {
   sntAcceptRemarks                  String?
   trdAcceptRemarks                  String?
   duration                          DateTime?
+  isApplied                         Boolean?
+  AppliedTimeFrom                   DateTime?
+  AppliedTimeTo                     DateTime?
+  engDisconnectionRequired          Boolean?   @default(false)
+  tpcRemarks                        String?
+  Draft                             Boolean?   @default(false)
 
   @@index([userId])
   @@index([managerAcceptanceId])
   @@index([adminAcceptanceId])
   @@index([createdAt])
+  @@index([availedById])
 }
 
 model Optimize_Table {
@@ -213,4 +221,36 @@ model TrainArrival {
   updatedAt         DateTime  @updatedAt
 
   @@unique([referenceStation, trainNumber])
+}
+
+model SntDisconnection {
+  id          String   @id @default(uuid())
+  requestId   String
+  depot       String
+  status      String    @default("PENDING")
+  remarks     String?
+  approvedAt  DateTime?
+
+  request     Request   @relation(fields: [requestId], references: [id])
+}
+
+model TrdDisconnection {
+  id          String   @id @default(uuid())
+  requestId   String
+  depot       String
+  status      String    @default("PENDING")
+  remarks     String?
+  approvedAt  DateTime?
+
+  request     Request   @relation(fields: [requestId], references: [id])
+}
+model EnggDisconnection {
+  id          String   @id @default(uuid())
+  requestId   String
+  depot       String
+  status      String    @default("PENDING")
+  remarks     String?
+  approvedAt  DateTime?
+
+  request     Request   @relation(fields: [requestId], references: [id])
 }
